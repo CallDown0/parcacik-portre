@@ -35,16 +35,16 @@ h1{font-size:clamp(34px,10vw,50px);line-height:1.05;margin:0 0 8px;letter-spacin
 .busy .pick{opacity:.45;pointer-events:none}
 #tools{display:grid;gap:10px;background:var(--panel);border-radius:24px;padding:12px}
 .row{display:flex;gap:8px}.row>button{flex:1;padding:0 8px}
-#colors button[aria-pressed=true]{background:var(--ink);color:#2a0a05}
+body.rec #tools,body.rec .pick,body.rec #share{display:none}
 #tools label{display:flex;align-items:center;gap:12px;padding:0 6px;font-size:15px}
 #den{flex:1;accent-color:var(--hot);height:36px}
 </style>
 <div id="bar">
 <p id="msg" role="status">Fotoğrafın cihazından çıkmaz.</p>
 <div id="tools" hidden>
-<div class="row" id="colors"><button id="c0" aria-pressed="true">Gerçek renk</button><button id="c1" aria-pressed="false">Beyaz</button><button id="c2" aria-pressed="false">Alev</button></div>
+<div class="row"><button id="color">Renk: Gerçek</button><button id="move">Hareket: Sakin</button></div>
 <label for="den">Yoğunluk<input id="den" type="range" min="10" max="120" value="70"></label>
-<div class="row"><button id="burst">Dağıt</button><button id="save">Kaydet</button></div>
+<div class="row"><button id="burst">Dağıt</button><button id="save">Fotoğraf</button><button id="video">Video</button></div>
 </div>
 <label class="pick"><span id="pickt">Fotoğraf seç</span><input id="file" type="file" accept="image/*"></label>
 <button id="share">Siteyi QR ile paylaş</button>
@@ -56,8 +56,11 @@ dialog::backdrop{background:#170b12dd}
 dialog img{width:100%;height:auto;display:block}
 dialog p{margin:0 0 14px;overflow-wrap:anywhere;font-size:15px}
 dialog .row button{background:#f3dfd8;color:#2a0a05}
-dialog #copy{background:var(--hot)}
+dialog video{display:block;max-width:100%;max-height:58vh;margin:0 auto 14px;border-radius:16px;background:var(--bg)}
+dialog #copy,dialog #vsave{background:var(--hot)}
 </style>
+<dialog id="vid" aria-label="Video hazır"><video id="play" playsinline muted loop autoplay></video>
+<div class="row"><button id="vsave">Kaydet veya paylaş</button><button id="vclose">Kapat</button></div></dialog>
 <dialog id="qr" aria-label="Siteyi paylaş"><img src="qr.png" width="1200" height="1200" alt="Sitenin QR kodu">
 <p>Telefon kamerasıyla okut:<br><span id="addr">https://calldown0.github.io/parcacik-portre/</span></p>
 <div class="row"><button id="copy">Linki kopyala</button><button id="close">Kapat</button></div></dialog>
@@ -72,7 +75,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 /* ---- Parçacık çizimi: hareketin tamamı ekran kartında hesaplanır ---- */
 const VS=`precision highp float;
 attribute vec3 p;attribute vec3 c;attribute vec4 r;
-uniform float t,sweep,scat,px,depth,mode;uniform vec2 res,cen,off,rot;uniform float zoom;uniform vec3 tp[8];
+uniform float t,sweep,scat,px,depth,mode,wave,fly;uniform vec2 res,cen,off,rot;uniform float zoom;uniform vec3 tp[8];
 varying vec4 v;
 void main(){
  float f=smoothstep(0.,.3,sweep-p.y);
@@ -81,6 +84,9 @@ void main(){
  float loose=pow(r.z,26.)*.16;
  vec3 n=vec3(sin(t*.7+r.x*40.+q.y*6.),cos(t*.6+r.y*40.+q.x*6.),sin(t*.5+r.w*30.));
  q+=n*(.0011+loose);
+ q.z+=wave*sin(q.y*zoom*13.-t*2.2)*.09/zoom;q.x+=wave*sin(q.y*zoom*9.-t*1.7)*.018/zoom;
+ float ph=fract(t*.16+r.x),go=fly*step(.62,r.y)*ph*ph;
+ q+=go*vec3(.10*sin(t*.9+r.w*9.)+.16,-.42,(r.w-.5)*.4)/zoom;
  q+=(1.-f)*vec3((r.x-.5)*.3,-.16*r.y,(r.w-.5)*.3);
  float a=r.x*6.283+t*.12+s*2.; float R=(.25+r.y*.75)/zoom;
  q=mix(q,vec3(cos(a)*R*.7,(r.z-.5)*2.1/zoom,sin(a)*R*.7),s);
@@ -97,7 +103,7 @@ void main(){
  vec3 k=c;
  if(mode>1.5)k=mix(mix(vec3(.55,.08,.16),vec3(1.,.36,.2),smoothstep(.1,.5,l)),vec3(1.,.93,.7),smoothstep(.5,.95,l));
  else if(mode>.5)k=vec3(.98,.94,.9)*(.2+l*.95);
- v=vec4(min(k,1.),f*(1.-.6*pow(r.z,26.)));
+ v=vec4(min(k,1.),f*(1.-.6*pow(r.z,26.))*(1.-min(1.,go*1.05)));
 }`;
 const FS=`precision mediump float;varying vec4 v;void main(){float d=length(gl_PointCoord-.5);float a=smoothstep(.5,.34,d)*v.a;gl_FragColor=vec4(v.rgb*a,a);}`;
 let U={},A={},buf,count=0;
@@ -105,7 +111,7 @@ function init(){
   const P=gl.createProgram();
   for(const [k,s] of [[gl.VERTEX_SHADER,VS],[gl.FRAGMENT_SHADER,FS]]){const o=gl.createShader(k);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS)&&!gl.isContextLost())throw Error(gl.getShaderInfoLog(o));gl.attachShader(P,o)}
   gl.linkProgram(P);gl.useProgram(P);
-  for(const n of ['t','sweep','scat','px','depth','mode','res','cen','off','rot','zoom','tp'])U[n]=gl.getUniformLocation(P,n);
+  for(const n of ['t','sweep','scat','px','depth','mode','wave','fly','res','cen','off','rot','zoom','tp'])U[n]=gl.getUniformLocation(P,n);
   buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
   [['p',3,0],['c',3,12],['r',4,24]].forEach(([n,s,o])=>{const l=gl.getAttribLocation(P,n);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,s,gl.FLOAT,false,40,o)});
   gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
@@ -139,7 +145,7 @@ function toFig(ctx,w,h,mask){
 
 /* ---- Görünüm ---- */
 let W=1,H=1,dpr=1;
-const V={zoom:1,cx:0,cy:0,ox:0,oy:0,sweep:2,scat:0,depth:1},G={...V};let mode=0,free=true;
+const V={zoom:1,cx:0,cy:0,ox:0,oy:0,sweep:2,scat:0,depth:1,wave:0,fly:0},G={...V};let mode=0,free=true;
 function area(){const t=$('top').hidden?16:$('top').getBoundingClientRect().bottom+8,b=msg.getBoundingClientRect().top-8;return{t,b:Math.max(b,t+80)}}
 function fitPerson(){const {box:b,h}=fig,a=area(),bw=(b.x1-b.x0)/h,bh=(b.y1-b.y0)/h;
   G.zoom=Math.min((a.b-a.t)/H/bh,W*.92/H/bw);G.cx=(b.x0+b.x1)/2/h;G.cy=(b.y0+b.y1)/2/h;G.ox=0;G.oy=((a.t+a.b)/2-H/2)/H}
@@ -160,11 +166,11 @@ cv.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'||e.buttons)poke
 let prev=0;
 function draw(ms){
   const T=ms/1000,dt=Math.min(.05,T-prev);prev=T;
-  if(free){const k=1-Math.exp(-dt*3);for(const n of ['zoom','cx','cy','ox','oy','depth'])V[n]+=(G[n]-V[n])*k}
+  if(free){const k=1-Math.exp(-dt*3);for(const n of ['zoom','cx','cy','ox','oy','depth','wave','fly'])V[n]+=(G[n]-V[n])*k}
   const d=G.scat-V.scat;V.scat+=Math.sign(d)*Math.min(Math.abs(d),dt*(calm?9:.75));
   touch.forEach((q,i)=>{q[2]*=Math.exp(-dt*2.2);tarr.set(q,i*3)});
   gl.clear(gl.COLOR_BUFFER_BIT);if(!count)return;
-  gl.uniform1f(U.t,calm?0:T%5000);for(const n of ['sweep','scat','depth','zoom'])gl.uniform1f(U[n],V[n]);
+  gl.uniform1f(U.t,calm?0:T%5000);for(const n of ['sweep','scat','depth','zoom','wave','fly'])gl.uniform1f(U[n],V[n]);
   gl.uniform1f(U.mode,mode);gl.uniform1f(U.px,step*V.zoom*H*dpr*1.12);
   gl.uniform2f(U.res,W,H);gl.uniform2f(U.cen,V.cx,V.cy);gl.uniform2f(U.off,V.ox,V.oy);
   gl.uniform2f(U.rot,calm?0:Math.sin(T*.55)*.38*V.depth,calm?0:Math.sin(T*.4)*.07*V.depth);
@@ -230,19 +236,46 @@ async function load(file){
 $('file').addEventListener('change',e=>load(e.target.files[0]));
 addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e.preventDefault();load(e.dataTransfer.files[0])});
 $('den').addEventListener('input',()=>{if(fig)build(nOf())});
-[0,1,2].forEach(i=>$('c'+i).addEventListener('click',()=>{mode=i;[0,1,2].forEach(j=>$('c'+j).setAttribute('aria-pressed',j===i))}));
+const cyc=(id,label,names,set)=>{let i=0;$(id).addEventListener('click',()=>{i=(i+1)%names.length;$(id).textContent=label+': '+names[i];set(i)})};
+cyc('color','Renk',['Gerçek','Beyaz','Alev'],i=>mode=i);
+cyc('move','Hareket',['Sakin','Dalga','Uçuşan'],i=>{G.wave=+(i===1);G.fly=+(i===2)});
 $('burst').addEventListener('click',()=>{G.scat=G.scat?0:1;$('burst').textContent=G.scat?'Topla':'Dağıt'});
-$('save').addEventListener('click',async()=>{
-  draw(performance.now());const o=document.createElement('canvas');o.width=cv.width;o.height=cv.height;const k=o.getContext('2d');
-  k.fillStyle='#170b12';k.fillRect(0,0,o.width,o.height);k.drawImage(cv,0,0);
-  const blob=await new Promise(r=>o.toBlob(r,'image/png')),name='parcacik-portre.png';
+// Dosyayı verir: telefonda paylaşım menüsü, bilgisayarda indirme
+async function give(blob,name){
   try{
     if(window.claude?.use){const d=await Promise.race([window.claude.use('downloads'),wait(4000)]);if(!d)return say('Burada kaydedilemiyor, ekran görüntüsü alabilirsin.');await d.save({filename:name,data:blob});return}
-    const f=new File([blob],name,{type:'image/png'});
+    const f=new File([blob],name,{type:blob.type});
     if(matchMedia('(pointer:coarse)').matches&&navigator.canShare?.({files:[f]}))return await navigator.share({files:[f]});
     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9000);
-  }catch(e){if(e.name!=='AbortError')say('Kaydedilmedi. Ekran görüntüsü alabilirsin.')}
+  }catch(e){if(e.name!=='AbortError')say('Kaydedilmedi. Tekrar dene.')}
+}
+const out=document.createElement('canvas'),ok=out.getContext('2d');
+function compose(){draw(performance.now());ok.fillStyle='#170b12';ok.fillRect(0,0,out.width,out.height);ok.drawImage(cv,0,0,out.width,out.height)}
+$('save').addEventListener('click',async()=>{out.width=cv.width;out.height=cv.height;compose();give(await new Promise(r=>out.toBlob(r,'image/png')),'parcacik-portre.png')});
+
+/* ---- Video: parçacıklar toplanır, durur, dağılır ---- */
+const vtype=window.MediaRecorder&&out.captureStream&&['video/mp4;codecs=avc1.42E028','video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+$('video').hidden=!vtype;let clip=null;
+$('video').addEventListener('click',async()=>{
+  if(document.body.classList.contains('busy'))return;
+  document.body.classList.add('busy','rec');say('Video hazırlanıyor…');fitPerson();
+  const k=Math.min(1,1280/cv.height,1080/cv.width);out.width=Math.round(cv.width*k/2)*2;out.height=Math.round(cv.height*k/2)*2;
+  let on=true;
+  try{
+    V.scat=1;G.scat=0;compose();
+    const st=out.captureStream(30),rec=new MediaRecorder(st,{mimeType:vtype,videoBitsPerSecond:9e6}),parts=[];
+    rec.ondataavailable=e=>{if(e.data.size)parts.push(e.data)};
+    const done=new Promise((r,j)=>{rec.onstop=r;rec.onerror=()=>j(Error('kayıt'))});
+    rec.start();const step=()=>{if(on){compose();requestAnimationFrame(step)}};step();
+    await wait(5600);G.scat=1;await wait(1500);on=false;rec.stop();await done;st.getTracks().forEach(t=>t.stop());
+    const type=vtype.split(';')[0];clip=new Blob(parts,{type});if(!clip.size)throw Error('boş video');
+    $('play').src=URL.createObjectURL(clip);$('vid').showModal();$('play').play().catch(()=>{});say('Parmağını üzerinde gezdir.');
+  }catch(e){console.error(e);say('Video hazırlanamadı. Tekrar dene.')}
+  on=false;G.scat=0;$('burst').textContent='Dağıt';document.body.classList.remove('busy','rec');fitPerson();
 });
+$('vsave').addEventListener('click',()=>give(clip,'parcacik-portre.'+(clip.type.includes('mp4')?'mp4':'webm')));
+$('vclose').addEventListener('click',()=>$('vid').close());
+$('vid').addEventListener('close',()=>{URL.revokeObjectURL($('play').src);$('play').removeAttribute('src');$('play').load()});
 
 $('share').addEventListener('click',()=>{$('copy').textContent='Linki kopyala';$('qr').showModal()});
 $('close').addEventListener('click',()=>$('qr').close());
