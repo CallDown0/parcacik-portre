@@ -8,3 +8,4 @@ Site: https://calldown0.github.io/parcacik-portre/
 - `qr.png`: sitenin QR kodu
 - `lib/`: insan ayırma aracı ve modeli (MediaPipe, Apache 2.0)
 - `lib/qrcode.js`: QR üretici (qrcode-generator, MIT)
+- `lib/yuz.webp`: ana sayfadaki yüzün yüzey haritası (MediaPipe canonical face model, Apache 2.0)
